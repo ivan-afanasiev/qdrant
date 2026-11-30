@@ -1,0 +1,10 @@
+{
+  "mcpServers" : {
+    "swapify" : {
+      "args" : [
+        "mcp"
+      ],
+      "command" : "/opt/homebrew/bin/swapify"
+    }
+  }
+}

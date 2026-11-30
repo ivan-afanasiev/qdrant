@@ -1,0 +1,16 @@
+{
+  "hooks" : {
+    "PostToolUse" : [
+      {
+        "hooks" : [
+          {
+            "command" : "/opt/homebrew/bin/swapify hook",
+            "timeout" : 120,
+            "type" : "command"
+          }
+        ],
+        "matcher" : "Edit|Write|MultiEdit"
+      }
+    ]
+  }
+}
