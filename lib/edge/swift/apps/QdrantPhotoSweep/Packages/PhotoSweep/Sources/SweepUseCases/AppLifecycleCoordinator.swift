@@ -143,16 +143,9 @@ public actor AppLifecycleCoordinator {
         }
         let vectorization = dependencies.vectorization
         let progressTask = Task {
-            for await status in vectorization.statusUpdates() {
-                switch status {
-                case .running(let progress):
+            for await status in vectorization.executionUpdates() {
+                if let progress = ExecutionProgressPolicy.progress(for: status) {
                     window.reportProgress(progress)
-                case .preparing(let done, let total) where total > 0:
-                    // Reading the library can take minutes; a moving Live Activity keeps
-                    // iOS from treating the task as stalled.
-                    window.reportProgress(VectorizationProgress(total: total, vectorized: done, deferred: 0))
-                default:
-                    break
                 }
             }
         }
@@ -285,5 +278,24 @@ public actor AppLifecycleCoordinator {
         let passID = pass.id
         guard (try? await dependencies.workflow.modifyWorkflowState({ $0.notifiedPassID = passID })) != nil else { return }
         try? await dependencies.notifier.postReviewReady(unavailableCount: pass.progress.deferred)
+    }
+}
+
+/// Reading and analyzing are separate phases. Reserve the last unit for durable completion
+/// so finishing library enumeration never reports 100% and then jumps back to zero.
+public enum ExecutionProgressPolicy {
+    public static func progress(for status: VectorizationStatus) -> VectorizationProgress? {
+        switch status {
+        case .preparing(let done, let total) where total > 0:
+            return VectorizationProgress(total: total * 2 + 1, vectorized: done, deferred: 0)
+        case .running(let progress) where progress.total > 0:
+            return VectorizationProgress(
+                total: progress.total * 2 + 1,
+                vectorized: progress.total + progress.vectorized,
+                deferred: progress.deferred
+            )
+        default:
+            return nil
+        }
     }
 }

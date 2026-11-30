@@ -117,7 +117,7 @@ private func openFirstCard(_ store: Store<ReviewFeature>) async {
         let (store, _) = makeStore(queue: [snapshot(1)])
         await openFirstCard(store)
         store.send(.keepToggled(AssetID("a")))
-        store.send(.groupLoaded(snapshot(1, revision: 2, members: ["a", "b"])))
+        store.send(.groupLoaded(snapshot(1, revision: 2, members: ["a", "b"]), request: store.state.loadGeneration))
         #expect(store.state.card?.snapshot == snapshot(1))
         #expect(store.state.card?.keep == [AssetID("a")])
     }
@@ -274,7 +274,7 @@ private func openFirstCard(_ store: Store<ReviewFeature>) async {
     @Test func snapshotFromOlderRevisionIsNotOpened() {
         let (store, _) = makeStore(queue: [])
         store.send(update(.searching, revision: 2))
-        store.send(.groupLoaded(snapshot(1, discovery: 1)))
+        store.send(.groupLoaded(snapshot(1, discovery: 1), request: store.state.loadGeneration))
         #expect(store.state.card == nil)
     }
 
@@ -325,5 +325,97 @@ private func openFirstCard(_ store: Store<ReviewFeature>) async {
         await store.finishAllEffects()
         #expect(store.state.card?.snapshot == snapshot(2, discovery: 2))
         #expect(store.state.pending == nil)
+    }
+}
+
+private actor SuspendedReviewLoad {
+    let gate = AsyncGate()
+    private var calls = 0
+    private let first: ReviewGroupSnapshot?
+    private let next: ReviewGroupSnapshot
+
+    init(first: ReviewGroupSnapshot?, next: ReviewGroupSnapshot) {
+        self.first = first
+        self.next = next
+    }
+
+    func load() async -> ReviewGroupSnapshot? {
+        calls += 1
+        if calls == 1 {
+            await gate.wait()
+            return first
+        }
+        return next
+    }
+}
+
+@MainActor
+@Suite struct ReviewLoadingRaceTests {
+    @Test(arguments: [false, true])
+    func refillDuringLoadRetriesInsteadOfLosingReadyCard(changedScope: Bool) async {
+        let next = snapshot(2, discovery: changedScope ? 2 : 1)
+        let loader = SuspendedReviewLoad(first: changedScope ? snapshot(1) : nil, next: next)
+        let client = ReviewClient(
+            observeDiscovery: { AsyncStream { $0.finish() } },
+            loadNextGroup: { await loader.load() },
+            skip: { _ in .persisted },
+            commit: { _, _, _ in .completed },
+            makeOperationID: { operation(100) }
+        )
+        let store = Store(initialState: ReviewFeature.State(), reducer: ReviewFeature(client: client))
+        store.send(update(.searching))
+        await loader.gate.waitForWaiters(1)
+        store.send(update(.exhausted, revision: changedScope ? 2 : 1))
+        #expect(!store.state.isReviewExhausted)
+        await loader.gate.open()
+        await store.finishAllEffects()
+        #expect(store.state.card?.snapshot == next)
+        #expect(!store.state.isReviewExhausted)
+    }
+
+    @Test func allDoneRequiresAnEmptyQueueResult() async {
+        let (store, _) = makeStore(queue: [])
+        store.send(update(.exhausted))
+        #expect(!store.state.isReviewExhausted)
+        await store.finishAllEffects()
+        #expect(store.state.isReviewExhausted)
+    }
+
+    @Test func cancelledLoadCannotReopenAnOldCard() async {
+        let (store, _) = makeStore(queue: [])
+        store.send(update(.searching))
+        let request = store.state.loadGeneration
+        store.send(.onDisappear)
+        store.send(.groupLoaded(snapshot(1), request: request))
+        #expect(store.state.card == nil)
+        await store.finishAllEffects()
+    }
+}
+
+@MainActor
+@Suite struct ReviewOrderSelectionTests {
+    @Test(arguments: [true, false]) func selectionIsSavedBeforeItChanges(succeeds: Bool) async {
+        let gate = AsyncGate()
+        let client = ReviewClient(
+            observeDiscovery: { AsyncStream { $0.finish() } },
+            loadNextGroup: { nil }, skip: { _ in .persisted },
+            commit: { _, _, _ in .completed }, makeOperationID: { operation(1) },
+            loadOrder: { .oldestFirst },
+            changeOrder: { _ in await gate.wait(); return succeeds }
+        )
+        let store = Store(initialState: ReviewFeature.State(), reducer: ReviewFeature(client: client))
+        store.send(.onAppear)
+        await store.finishAllEffects()
+        #expect(store.state.order == .oldestFirst)
+        store.send(.orderSelected(.random))
+        await gate.waitForWaiters(1)
+        #expect(store.state.order == .oldestFirst)
+        #expect(store.state.isChangingOrder)
+        store.send(.orderSelected(.mostRecent))
+        await gate.open()
+        await store.finishAllEffects()
+        #expect(store.state.order == (succeeds ? .random : .oldestFirst))
+        #expect(store.state.notice == (succeeds ? nil : .orderFailed))
+        #expect(!store.state.isChangingOrder)
     }
 }

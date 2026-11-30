@@ -277,14 +277,16 @@ struct VectorWriteIntentFields {
 }
 
 enum PhotoSweepMigrationPlan: SchemaMigrationPlan {
-    static var schemas: [any VersionedSchema.Type] { [PhotoSweepSchemaV1.self] }
-    static var stages: [MigrationStage] { [] }
+    static var schemas: [any VersionedSchema.Type] { [PhotoSweepSchemaV1.self, PhotoSweepSchemaV2.self] }
+    static var stages: [MigrationStage] {
+        [.lightweight(fromVersion: PhotoSweepSchemaV1.self, toVersion: PhotoSweepSchemaV2.self)]
+    }
 }
 
-typealias AssetEntity = PhotoSweepSchemaV1.AssetEntity
+typealias AssetEntity = PhotoSweepSchemaV2.AssetEntity
 typealias PassEntity = PhotoSweepSchemaV1.PassEntity
 typealias PassItemEntity = PhotoSweepSchemaV1.PassItemEntity
-typealias WorkflowStateEntity = PhotoSweepSchemaV1.WorkflowStateEntity
+typealias WorkflowStateEntity = PhotoSweepSchemaV2.WorkflowStateEntity
 typealias DiscoveryProgressEntity = PhotoSweepSchemaV1.DiscoveryProgressEntity
 typealias FrontierEntryEntity = PhotoSweepSchemaV1.FrontierEntryEntity
 typealias GroupEntity = PhotoSweepSchemaV1.GroupEntity

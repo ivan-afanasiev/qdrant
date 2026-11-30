@@ -166,6 +166,9 @@ final class SystemTaskWindow: ExecutionWindow, @unchecked Sendable {
             return true
         }
         if shouldFinish {
+            if success, let continued = task as? BGContinuedProcessingTask {
+                continued.progress.completedUnitCount = continued.progress.totalUnitCount
+            }
             task.setTaskCompleted(success: success)
         }
     }

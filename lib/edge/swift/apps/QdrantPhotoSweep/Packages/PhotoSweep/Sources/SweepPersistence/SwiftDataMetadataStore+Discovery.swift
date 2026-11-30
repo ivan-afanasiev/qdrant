@@ -5,8 +5,47 @@ import SweepDomain
 // MARK: - DiscoveryRepository
 
 extension SwiftDataMetadataStore: DiscoveryRepository {
+    public func changeDiscoveryOrder(_ order: DiscoveryOrder) async throws(PersistenceError) -> WorkflowState {
+        try perform {
+            guard var state = try currentWorkflowState() else { throw PersistenceError.notFound("Workflow state") }
+            guard state.discoveryOrder != order else { return state }
+            let previous = state.discoveryRevision.rawValue
+            state.discoveryOrder = order
+            state.discoveryRevision = state.discoveryRevision.next()
+            let groups = try modelContext.fetch(FetchDescriptor<GroupEntity>(predicate: #Predicate { $0.discoveryRevision == previous }))
+            for group in groups {
+                if group.state == "completed" || group.state == "deferred" {
+                    // Sorting is not a rescan: reviewed membership remains suppressed,
+                    // and skipped groups retain their durable deferral order.
+                    group.discoveryRevision = state.discoveryRevision.rawValue
+                } else if group.state == "fresh" {
+                    group.state = "retired"
+                }
+            }
+            try modelContext.fetch(FetchDescriptor<DiscoveryProgressEntity>(predicate: #Predicate { $0.revision == previous })).forEach(modelContext.delete)
+            try modelContext.fetch(FetchDescriptor<FrontierEntryEntity>(predicate: #Predicate { $0.revision == previous })).forEach(modelContext.delete)
+            try applyWorkflowState(state)
+            try save()
+            return state
+        }
+    }
+
     public func nextSeed(revision: DiscoveryRevision, scope: DateRange, generation: IndexGeneration) async throws(PersistenceError) -> AssetRecord? {
         try perform {
+            let order = try currentWorkflowState()?.discoveryOrder ?? .mostRecent
+            let sorting: [SortDescriptor<AssetEntity>]
+            switch order {
+            case .mostRecent:
+                sorting = [SortDescriptor(\.seedDate, order: .reverse), SortDescriptor(\.assetID, order: .reverse)]
+            case .oldestFirst:
+                sorting = [SortDescriptor(\.seedDate), SortDescriptor(\.assetID)]
+            case .random:
+                // Backfill once for existing installations; refill remains a bounded fetch.
+                let missing = try modelContext.fetch(FetchDescriptor<AssetEntity>(predicate: #Predicate { $0.randomOrder == "" }))
+                for entity in missing { entity.randomOrder = entity.pointID.uuidString }
+                if !missing.isEmpty { try save() }
+                sorting = [SortDescriptor(\.randomOrder), SortDescriptor(\.assetID)]
+            }
             let examined = revision.rawValue
             let generationValue: Int? = generation.rawValue
             let start = scope.start
@@ -16,7 +55,7 @@ extension SwiftDataMetadataStore: DiscoveryRepository {
                     $0.state == "vectorized" && $0.generation == generationValue && $0.isDated
                         && $0.seedDate >= start && $0.seedDate <= end && $0.examinedRevision != examined
                 },
-                sortBy: [SortDescriptor(\.seedDate, order: .reverse), SortDescriptor(\.assetID, order: .reverse)]
+                sortBy: sorting
             )
             descriptor.fetchLimit = 1
             return try modelContext.fetch(descriptor).first.map(Self.record(from:))

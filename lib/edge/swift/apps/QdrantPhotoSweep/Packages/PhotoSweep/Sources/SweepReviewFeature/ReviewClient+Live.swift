@@ -16,7 +16,16 @@ extension ReviewClient {
             loadNextGroup: { try? await loadNext.execute() },
             skip: { await skip.execute($0) },
             commit: { await commit.execute($0, $1, $2) },
-            makeOperationID: { OperationID(ids.makeUUID()) }
+            makeOperationID: { OperationID(ids.makeUUID()) },
+            loadOrder: { try? await discovery.currentOrder() },
+            changeOrder: { order in
+                do {
+                    try await discovery.changeOrder(order)
+                    return true
+                } catch {
+                    return false
+                }
+            }
         )
     }
 }

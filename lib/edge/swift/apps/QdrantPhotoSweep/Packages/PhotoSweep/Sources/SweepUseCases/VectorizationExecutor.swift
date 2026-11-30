@@ -40,7 +40,8 @@ public struct VectorizationConfiguration: Sendable {
 
 public enum VectorizationTriggerOutcome: Equatable, Sendable {
     case started
-    /// A pass is already running; another pass follows it to pick up new work.
+    /// A pass already owns the request. Library-change triggers queue a follow-up;
+    /// a background continuation only attaches to the existing work.
     case queued
     case blockedByManualPause
     case failed(VectorizationStopReason)
@@ -117,6 +118,19 @@ public actor VectorizationExecutor {
 
     // MARK: - Observation
 
+    /// Execution-window progress may include analyzed photos still awaiting the batch commit.
+    /// Discovery and UI state must continue observing `statusUpdates()` instead.
+    private let executionBroadcast = StatusBroadcast<VectorizationStatus>(.idle)
+
+    public nonisolated func executionUpdates() -> AsyncStream<VectorizationStatus> {
+        executionBroadcast.stream()
+    }
+
+    private nonisolated func publish(_ status: VectorizationStatus) {
+        broadcast.send(status)
+        executionBroadcast.send(status)
+    }
+
     public nonisolated func statusUpdates() -> AsyncStream<VectorizationStatus> {
         broadcast.stream()
     }
@@ -156,7 +170,7 @@ public actor VectorizationExecutor {
             state = try await loadOrCreateWorkflowState()
         } catch {
             let reason = VectorizationStopReason.systemic("Metadata store: \(error)")
-            broadcast.send(.failed(reason, progress))
+            publish(.failed(reason, progress))
             return .failed(reason)
         }
         let current = PauseState(isPausedByUser: isManuallyPaused ?? state.pause.isPausedByUser)
@@ -164,7 +178,7 @@ public actor VectorizationExecutor {
         case .blockedByManualPause:
             isManuallyPaused = true
             if runTask == nil {
-                broadcast.send(.pausedByUser(progress))
+                publish(.pausedByUser(progress))
             }
             return .blockedByManualPause
         case .run(let pause):
@@ -175,7 +189,13 @@ public actor VectorizationExecutor {
         }
         // No suspension between this check and starting the task.
         if runTask != nil {
-            rerunRequested = true
+            // A system continuation attaches to the existing pass; it is not new library work.
+            if trigger != .backgroundContinuation { rerunRequested = true }
+            return .queued
+        }
+        if trigger == .backgroundContinuation, case .completed = status {
+            // The system may deliver the window after a short/cached scan has finished.
+            // Let that window report success without starting a second library scan.
             return .queued
         }
         stopReason = nil
@@ -193,7 +213,7 @@ public actor VectorizationExecutor {
             runTask.cancel()
             await runTask.value
         } else {
-            broadcast.send(.pausedByUser(progress))
+            publish(.pausedByUser(progress))
         }
     }
 
@@ -286,10 +306,10 @@ public actor VectorizationExecutor {
             try await performPass()
             return true
         } catch let stopped as PassStopped {
-            broadcast.send(.failed(stopped.reason, progress))
+            publish(.failed(stopped.reason, progress))
         } catch {
             // Cancellation: the pass is checkpointed after every batch.
-            broadcast.send(stopReason == .userPause ? .pausedByUser(progress) : .interrupted(progress))
+            publish(stopReason == .userPause ? .pausedByUser(progress) : .interrupted(progress))
         }
         return false
     }
@@ -301,7 +321,7 @@ public actor VectorizationExecutor {
         // First scans, rescans, date-range changes and Resume/Retry show the whole pass.
         let isQuietCheck = await isRoutineCheck()
         if !isQuietCheck {
-            broadcast.send(.preparing(done: 0, total: 0))
+            publish(.preparing(done: 0, total: 0))
         }
         let retry = RetryRunner(policy: configuration.retryPolicy, sleeper: dependencies.sleeper)
 
@@ -321,9 +341,9 @@ public actor VectorizationExecutor {
             }
         }
         let reconciled = try await stopOnFailure { () async throws(VectorizationFailure) in
-            try await ReconcilePhotoLibrary(library: library, assets: dependencies.assets).execute(scope: state.scope) { [broadcast] done, total in
+            try await ReconcilePhotoLibrary(library: library, assets: dependencies.assets).execute(scope: state.scope) { [self] done, total in
                 if !isQuietCheck {
-                    broadcast.send(.preparing(done: done, total: total))
+                    publish(.preparing(done: done, total: total))
                 }
             }
         }
@@ -340,7 +360,7 @@ public actor VectorizationExecutor {
         }.count
         progress = pass.progress.includingReused(reused)
         if !isQuietCheck || !pass.pendingAssets.isEmpty {
-            broadcast.send(.running(progress))
+            publish(.running(progress))
         }
 
         let records = Dictionary(reconciled.records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -386,6 +406,13 @@ public actor VectorizationExecutor {
                 case .stopped(let reason, _):
                     stop = reason
                 }
+                // Report real work between durable batches so slow thumbnail downloads do
+                // not hide all progress from the system's continued-processing watchdog.
+                executionBroadcast.send(.running(VectorizationProgress(
+                    total: progress.total,
+                    vectorized: progress.vectorized + items.count,
+                    deferred: progress.deferred + deferrals.count
+                )))
             }
 
             // Checkpoint whatever this batch produced before acting on a stop.
@@ -423,7 +450,7 @@ public actor VectorizationExecutor {
             if let stop {
                 throw PassStopped(reason: stop)
             }
-            broadcast.send(.running(progress))
+            publish(.running(progress))
         }
 
         try await finish(pass, reused: reused)
@@ -504,7 +531,7 @@ public actor VectorizationExecutor {
         if completed.didWork {
             completedPasses.send(completed)
         }
-        broadcast.send(.completed(deferredCount: pass.progress.deferred))
+        publish(.completed(deferredCount: pass.progress.deferred))
     }
 
     // MARK: - Workflow state

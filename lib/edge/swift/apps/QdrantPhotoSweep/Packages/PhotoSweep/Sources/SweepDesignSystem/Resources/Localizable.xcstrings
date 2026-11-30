@@ -3084,6 +3084,66 @@
         }
       }
     },
+    "review.order" : {
+      "comment" : "Toolbar menu for choosing the order in which similar-photo groups are reviewed.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Review Order"
+          }
+        }
+      }
+    },
+    "review.order.failed" : {
+      "comment" : "Alert when loading or saving the chosen review order fails.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t save the review order. Please try again."
+          }
+        }
+      }
+    },
+    "review.order.mostRecent" : {
+      "comment" : "Review ordering option: start with the newest photos.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Most Recent"
+          }
+        }
+      }
+    },
+    "review.order.oldestFirst" : {
+      "comment" : "Review ordering option: start with the oldest photos.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oldest First"
+          }
+        }
+      }
+    },
+    "review.order.random" : {
+      "comment" : "Review ordering option: a stable shuffled photo order.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Random"
+          }
+        }
+      }
+    },
     "review.preview" : {
       "localizations" : {
         "de" : {

@@ -181,7 +181,7 @@ After the initial pass, search only within the selected date range and committed
 Maintain a configurable capacity of 2–3 unreviewed groups, counting the current card. Each completed review or skip requests refill. Stop finding new groups when the buffer is full, all eligible work is exhausted, or the app leaves the foreground. A full buffer never stops vectorization.
 
 Discovery must be lazy at the group level, not a hidden full-library scan performed on every refill:
-1. Select the next eligible seed from a durable ordered cursor.
+1. Select the next eligible seed using the persisted review order: Most Recent (default), Oldest First, or a stable Random order. The top-leading review menu changes this choice; rebuild fresh cards/frontier in a new revision while retaining completed and deferred decisions (accepted 2026-11-20).
 2. Expand its connected component through a persisted frontier, visiting each member and deduplicating edges.
 3. Complete the component for the captured eligible-data revision before publishing it; a group may require many queries and contain many photos.
 4. Persist the group, membership and cursor/frontier progress transactionally.

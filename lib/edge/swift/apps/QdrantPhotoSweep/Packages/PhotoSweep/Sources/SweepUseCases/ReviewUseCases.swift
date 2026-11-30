@@ -30,8 +30,11 @@ public struct LoadNextReviewGroup: Sendable {
     public func execute() async throws(PersistenceError) -> ReviewGroupSnapshot? {
         guard let state = try await workflow.loadWorkflowState() else { return nil }
         let revision = state.discoveryRevision
-        var queue = try await review.reviewQueue(for: revision)
+        // Read exhaustion first: discovery publishes fresh groups before marking itself
+        // exhausted. Reading the queue first can pair an old empty queue with a new
+        // exhaustion flag and repeat a skipped group ahead of newly discovered cards.
         let exhausted = try await progress.discoveryProgress(for: revision)?.isSeedCursorExhausted ?? false
+        var queue = try await review.reviewQueue(for: revision)
         let deleting = Set(try await journal.openJournalEntries().compactMap { entry -> GroupID? in
             if case .deletion(let group, _, _, _) = entry.kind { return group }
             return nil

@@ -9,6 +9,8 @@ public struct ReviewClient: Sendable {
     public var skip: @Sendable (ReviewGroupSnapshot) async -> SkipOutcome
     /// Runs the recoverable commit/deletion workflow for a validated decision.
     public var commit: @Sendable (ReviewGroupSnapshot, ReviewDecision, OperationID) async -> ReviewCommitOutcome
+    public var loadOrder: @Sendable () async -> DiscoveryOrder?
+    public var changeOrder: @Sendable (DiscoveryOrder) async -> Bool
     public var makeOperationID: @Sendable () -> OperationID
 
     public init(
@@ -16,12 +18,16 @@ public struct ReviewClient: Sendable {
         loadNextGroup: @escaping @Sendable () async -> ReviewGroupSnapshot?,
         skip: @escaping @Sendable (ReviewGroupSnapshot) async -> SkipOutcome,
         commit: @escaping @Sendable (ReviewGroupSnapshot, ReviewDecision, OperationID) async -> ReviewCommitOutcome,
-        makeOperationID: @escaping @Sendable () -> OperationID
+        makeOperationID: @escaping @Sendable () -> OperationID,
+        loadOrder: @escaping @Sendable () async -> DiscoveryOrder? = { .mostRecent },
+        changeOrder: @escaping @Sendable (DiscoveryOrder) async -> Bool = { _ in false }
     ) {
         self.observeDiscovery = observeDiscovery
         self.loadNextGroup = loadNextGroup
         self.skip = skip
         self.commit = commit
+        self.loadOrder = loadOrder
+        self.changeOrder = changeOrder
         self.makeOperationID = makeOperationID
     }
 }
@@ -45,6 +51,7 @@ public struct ReviewFeature: Reducer {
     }
 
     public enum Notice: Equatable, Sendable {
+        case orderFailed
         case emptySelection
         case conflictRefreshed
         case deletionDeclined
@@ -53,11 +60,21 @@ public struct ReviewFeature: Reducer {
     }
 
     public struct State: Equatable, Sendable {
+        public var order: DiscoveryOrder = .mostRecent
+        public var isOrderLoaded: Bool = false
+        public var isChangingOrder: Bool = false
         public var card: Card?
         public var discovery: DiscoveryUpdate?
         public var pending: Pending?
         public var isLoading: Bool
         public var notice: Notice?
+        public var loadGeneration: Int = 0
+        public var reloadRequested: Bool = false
+        public var hasLoadedEmptyQueue: Bool = false
+
+        public var isReviewExhausted: Bool {
+            discovery?.status == .exhausted && card == nil && !isLoading && hasLoadedEmptyQueue
+        }
 
         public init(
             card: Card? = nil,
@@ -95,9 +112,12 @@ public struct ReviewFeature: Reducer {
 
     public enum Action: Equatable, Sendable {
         case onAppear
+        case orderLoaded(DiscoveryOrder?)
+        case orderSelected(DiscoveryOrder)
+        case orderChanged(DiscoveryOrder, succeeded: Bool)
         case onDisappear
         case discoveryUpdated(DiscoveryUpdate)
-        case groupLoaded(ReviewGroupSnapshot?)
+        case groupLoaded(ReviewGroupSnapshot?, request: Int)
         case keepToggled(AssetID)
         case commitTapped
         /// Keeps every photo: completes the review without deleting anything.
@@ -121,15 +141,46 @@ public struct ReviewFeature: Reducer {
     public func reduce(into state: inout State, action: Action) -> Effect<Action> {
         switch action {
         case .onAppear:
-            return .run(id: Self.observationID, cancelInFlight: true) { [client] send in
-                for await update in client.observeDiscovery() {
-                    await send(.discoveryUpdated(update))
-                }
+            return .merge(
+                .run(id: Self.observationID, cancelInFlight: true) { [client] send in
+                    for await update in client.observeDiscovery() {
+                        await send(.discoveryUpdated(update))
+                    }
+                },
+                .run { [client] send in await send(.orderLoaded(await client.loadOrder())) }
+            )
+
+        case .orderLoaded(let order):
+            guard !state.isChangingOrder, !state.isOrderLoaded else { return .none }
+            if let order {
+                state.order = order
+                state.isOrderLoaded = true
+            } else {
+                state.notice = .orderFailed
             }
+            return .none
+
+        case .orderSelected(let order):
+            guard state.isOrderLoaded, !state.isChangingOrder, state.pending == nil, order != state.order else { return .none }
+            state.isChangingOrder = true
+            return .run { [client] send in
+                await send(.orderChanged(order, succeeded: await client.changeOrder(order)))
+            }
+
+        case .orderChanged(let order, let succeeded):
+            state.isChangingOrder = false
+            if succeeded {
+                state.order = order
+            } else {
+                state.notice = .orderFailed
+            }
+            return loadIfNeeded(&state)
 
         case .onDisappear:
             // In-flight commits and skips keep running so external outcomes still reconcile.
             state.isLoading = false
+            state.loadGeneration += 1
+            state.reloadRequested = false
             return .merge(.cancel(Self.observationID), .cancel(Self.loadID))
 
         case .discoveryUpdated(let update):
@@ -137,6 +188,8 @@ public struct ReviewFeature: Reducer {
                 return .none
             }
             state.discovery = update
+            state.hasLoadedEmptyQueue = false
+            if state.isLoading { state.reloadRequested = true }
             if state.isCardObsolete, !state.isCommitPending {
                 // Threshold change or rescan retired this card; a pending skip result becomes stale.
                 // A pending commit keeps the card until its outcome reconciles.
@@ -145,8 +198,15 @@ public struct ReviewFeature: Reducer {
             }
             return loadIfNeeded(&state)
 
-        case .groupLoaded(let snapshot):
+        case .groupLoaded(let snapshot, let request):
+            guard request == state.loadGeneration else { return .none }
             state.isLoading = false
+            // A queue/revision update during the read may have made even a nil result stale.
+            if state.reloadRequested {
+                state.reloadRequested = false
+                return loadIfNeeded(&state)
+            }
+            state.hasLoadedEmptyQueue = snapshot == nil
             // Never replace an open card: its snapshot and selection stay stable.
             guard state.card == nil, let snapshot else { return .none }
             if let discovery = state.discovery, snapshot.discoveryRevision < discovery.revision {
@@ -156,7 +216,7 @@ public struct ReviewFeature: Reducer {
             return .none
 
         case .keepToggled(let asset):
-            guard state.pending == nil, var card = state.card,
+            guard !state.isChangingOrder, state.pending == nil, var card = state.card,
                   card.snapshot.members.contains(asset) else { return .none }
             if card.keep.contains(asset) {
                 card.keep.remove(asset)
@@ -178,7 +238,7 @@ public struct ReviewFeature: Reducer {
             return commit(.deleteAll, state: &state)
 
         case .skipTapped:
-            guard state.pending == nil, let card = state.card else { return .none }
+            guard !state.isChangingOrder, state.pending == nil, let card = state.card else { return .none }
             let snapshot = card.snapshot
             state.pending = .skip(snapshot.id)
             return .run { [client] send in
@@ -224,7 +284,7 @@ public struct ReviewFeature: Reducer {
     }
 
     private func commit(_ intent: ReviewCommitIntent, state: inout State) -> Effect<Action> {
-        guard state.pending == nil, let card = state.card else { return .none }
+        guard !state.isChangingOrder, state.pending == nil, let card = state.card else { return .none }
         let decision: ReviewDecision
         do {
             decision = try KeepSelectionPolicy.validate(intent, for: card.snapshot)
@@ -245,11 +305,14 @@ public struct ReviewFeature: Reducer {
     }
 
     private func loadIfNeeded(_ state: inout State) -> Effect<Action> {
-        guard state.card == nil, !state.isLoading, state.canLoad else { return .none }
+        guard state.card == nil, !state.isChangingOrder, state.pending == nil, !state.isLoading, state.canLoad else { return .none }
         state.isLoading = true
+        state.hasLoadedEmptyQueue = false
+        state.loadGeneration += 1
+        let request = state.loadGeneration
         return .run(id: Self.loadID, cancelInFlight: true) { [client] send in
             let snapshot = await client.loadNextGroup()
-            await send(.groupLoaded(snapshot))
+            await send(.groupLoaded(snapshot, request: request))
         }
     }
 }

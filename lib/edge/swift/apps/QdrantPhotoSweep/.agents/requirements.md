@@ -22,7 +22,7 @@ Reference only; do not load automatically. Each ID has one canonical owner. C = 
 | VEC-07 | T | 6.4 | [vectorization](rules/vectorization.md) | Library reconciliation | Access/edit/removal tests |
 | REV-01 | C | Q1; Q3; Q8–Q9; 6.3 | [discovery-review](rules/discovery-review.md) | Discovery | Scope/chain/foreground tests |
 | REV-02 | C | Q3; 6.3 | [discovery-review](rules/discovery-review.md) | Ready buffer | Capacity/refill/exhaustion tests |
-| REV-03 | T | 6.3 | [discovery-review](rules/discovery-review.md) | Lazy algorithm | Frontier/restart/large-component tests |
+| REV-03 | T | 6.3 | [discovery-review](rules/discovery-review.md) | Lazy algorithm and persisted review ordering | Frontier/restart/large-component/order/migration tests |
 | REV-04 | V | 6.3 | [discovery-review](rules/discovery-review.md) | Search completeness | SDK capability + >10-hit/chain fixtures |
 | REV-05 | C | Q10; 7 | [discovery-review](rules/discovery-review.md) | Skip | Ordering/persistence failure tests |
 | REV-06 | C | 2 supplemental decisions; Q11; 6.4; 7 | [discovery-review](rules/discovery-review.md) | Suppression | Incremental-match/reset tests |

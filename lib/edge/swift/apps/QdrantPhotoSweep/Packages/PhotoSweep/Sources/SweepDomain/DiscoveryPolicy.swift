@@ -1,5 +1,12 @@
 import Foundation
 
+/// Persistent seed order. Random uses each asset's durable random key, not a new draw per refill.
+public enum DiscoveryOrder: String, CaseIterable, Sendable {
+    case mostRecent
+    case oldestFirst
+    case random
+}
+
 /// User-visible discovery state; separate from vectorization status.
 public enum DiscoveryStatus: Equatable, Sendable {
     case waitingForInitialPass

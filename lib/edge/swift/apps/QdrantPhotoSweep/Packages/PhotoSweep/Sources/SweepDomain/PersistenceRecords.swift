@@ -112,6 +112,7 @@ public struct WorkflowState: Equatable, Sendable {
     /// The chosen date preset; `scope` is its resolved range for the current pass.
     public var datePreset: DateScopePreset
     public var isOnboardingCompleted: Bool
+    public var discoveryOrder: DiscoveryOrder
 
     public init(
         scope: DateRange,
@@ -123,7 +124,8 @@ public struct WorkflowState: Equatable, Sendable {
         indexCompatibility: EmbeddingCompatibility? = nil,
         notifiedPassID: VectorizationPassID? = nil,
         datePreset: DateScopePreset = .default,
-        isOnboardingCompleted: Bool = false
+        isOnboardingCompleted: Bool = false,
+        discoveryOrder: DiscoveryOrder = .mostRecent
     ) {
         self.scope = scope
         self.threshold = threshold
@@ -135,6 +137,7 @@ public struct WorkflowState: Equatable, Sendable {
         self.notifiedPassID = notifiedPassID
         self.datePreset = datePreset
         self.isOnboardingCompleted = isOnboardingCompleted
+        self.discoveryOrder = discoveryOrder
     }
 
     /// State for a first launch.
@@ -162,7 +165,8 @@ public struct WorkflowState: Equatable, Sendable {
             indexGeneration: indexGeneration.next(),
             indexCompatibility: nil,
             datePreset: datePreset,
-            isOnboardingCompleted: isOnboardingCompleted
+            isOnboardingCompleted: isOnboardingCompleted,
+            discoveryOrder: discoveryOrder
         )
     }
 }

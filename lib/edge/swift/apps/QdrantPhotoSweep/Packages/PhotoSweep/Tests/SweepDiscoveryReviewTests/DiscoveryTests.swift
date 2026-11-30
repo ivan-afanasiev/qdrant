@@ -210,3 +210,91 @@ import SweepUseCases
         #expect(try await world.store.group(first.id) == nil)
     }
 }
+
+@Suite struct ScopedRescanRegressionTests {
+    @Test func expandedScopeReviewsBeyondFiveGroupsWithoutRepeatingMembers() async throws {
+        var photos: [SeededPhoto] = []
+        for index in 0..<8 {
+            let angle = Double(index) * 45
+            photos.append(SeededPhoto(id: "pair\(index)a", day: index * 2 + 1, degrees: angle))
+            photos.append(SeededPhoto(id: "pair\(index)b", day: index * 2 + 2, degrees: angle + 2))
+        }
+        let world = try await World(photos, scope: DateRange(start: .distantPast, end: World.date(4) ?? .distantFuture))
+        let discovery = try world.discovery()
+        await world.refill(discovery)
+        #expect(try await world.freshGroups().count == 2)
+        let old = try #require(try await world.loadNext.execute())
+        #expect(await world.commit(refilling: discovery).execute(old, .keepAll, OperationID(world.ids.makeUUID())) == .completed)
+        await discovery.waitUntilIdle()
+
+        try await world.store.modifyWorkflowState { $0.scope = DateRange(start: .distantPast, end: .distantFuture) }
+        let revision = try await discovery.beginNewRevision()
+        await discovery.waitUntilIdle()
+        var seen: Set<AssetID> = []
+        for _ in 0..<8 {
+            let card = try #require(try await world.loadNext.execute())
+            #expect(card.discoveryRevision == revision)
+            #expect(seen.isDisjoint(with: card.members))
+            seen.formUnion(card.members)
+            #expect(await world.commit(refilling: discovery).execute(card, .keepAll, OperationID(world.ids.makeUUID())) == .completed)
+            await discovery.waitUntilIdle()
+        }
+        #expect(seen.count == 16)
+        #expect(try await world.loadNext.execute() == nil)
+        #expect(discovery.current.status == .exhausted)
+    }
+}
+
+@Suite struct DiscoveryOrderIntegrationTests {
+    @Test func oldestFirstReplacesReadyBufferAndKeepsReviewedGroupsSuppressed() async throws {
+        let world = try await World(DiscoveryBufferTests().pairs())
+        let discovery = try world.discovery(capacity: 2)
+        await world.refill(discovery)
+        let completed = try #require(try await world.loadNext.execute())
+        #expect(Set(completed.members.map(\.rawValue)) == ["g0a", "g0b"])
+        #expect(await world.commit(refilling: discovery).execute(completed, .keepAll, OperationID(world.ids.makeUUID())) == .completed)
+        await discovery.waitUntilIdle()
+        try await discovery.changeOrder(.oldestFirst)
+        await discovery.waitUntilIdle()
+        let first = try #require(try await world.loadNext.execute())
+        #expect(Set(first.members.map(\.rawValue)) == ["g3a", "g3b"])
+        var seen: Set<AssetID> = []
+        for _ in 0..<3 {
+            let card = try #require(try await world.loadNext.execute())
+            #expect(Set(card.members).isDisjoint(with: completed.members))
+            #expect(seen.isDisjoint(with: card.members))
+            seen.formUnion(card.members)
+            #expect(await world.commit(refilling: discovery).execute(card, .keepAll, OperationID(world.ids.makeUUID())) == .completed)
+            await discovery.waitUntilIdle()
+        }
+        #expect(try await world.loadNext.execute() == nil)
+        #expect(try await discovery.currentOrder() == .oldestFirst)
+    }
+}
+
+@Suite struct SkipBeyondBufferTests {
+    @Test func skippingManyGroupsStillSurfacesUndiscoveredGroupsBeforeSkippedOnes() async throws {
+        var photos: [SeededPhoto] = []
+        for index in 0..<8 {
+            let angle = Double(index) * 45
+            photos.append(SeededPhoto(id: "pair\(index)a", day: 40 - index * 2, degrees: angle))
+            photos.append(SeededPhoto(id: "pair\(index)b", day: 39 - index * 2, degrees: angle + 2))
+        }
+        let world = try await World(photos)
+        let discovery = try world.discovery()
+        await world.refill(discovery)
+
+        var seen: [GroupID] = []
+        for _ in 0..<8 {
+            let card = try #require(try await world.loadNext.execute())
+            #expect(!seen.contains(card.id))
+            seen.append(card.id)
+            #expect(await world.skip(refilling: discovery).execute(card) == .persisted)
+            await discovery.waitUntilIdle()
+        }
+        #expect(seen.count == 8)
+        // Only now do skipped groups cycle, in skip order.
+        let cycled = try #require(try await world.loadNext.execute())
+        #expect(cycled.id == seen[0])
+    }
+}

@@ -10,7 +10,7 @@ Reference when locating work; not automatically loaded. Paths are project-root r
 | Composition | Packages/PhotoSweep/Sources/SweepComposition/ (`PhotoSweepComposition`, `RewriteBootstrap`, `AppRuntime`, `FeatureFactories`, `LivePlatform`) |
 | Executors | Packages/PhotoSweep/Sources/SweepUseCases/{VectorizationExecutor,DiscoveryExecutor,AppLifecycleCoordinator}.swift |
 | Use cases | SweepUseCases/{VectorizationSteps,ReviewUseCases,PreferenceUseCases,LocalDataOperations}.swift |
-| Persistence | Packages/PhotoSweep/Sources/SweepPersistence/ (SchemaV1, `SwiftDataMetadataStore` + extensions, `LegacyDataTransition`) |
+| Persistence | Packages/PhotoSweep/Sources/SweepPersistence/ (SchemaV1/V2, `SwiftDataMetadataStore` + extensions, `LegacyDataTransition`) |
 | Adapters | SweepPhotos, SweepEmbeddings, SweepQdrant, SweepSystem (`BackgroundTaskScheduler`) |
 | Features | Sweep{Onboarding,Library,Review,Settings}Feature (reducer + view each) |
 | Strings | Packages/PhotoSweep/Sources/SweepDesignSystem/Resources/Localizable.xcstrings (en/de/es/ru); add keys with Scripts/add-strings.py |

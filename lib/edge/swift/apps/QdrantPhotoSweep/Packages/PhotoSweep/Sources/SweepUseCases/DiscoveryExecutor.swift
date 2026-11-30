@@ -104,6 +104,23 @@ public actor DiscoveryExecutor {
         return state.discoveryRevision
     }
 
+    public func currentOrder() async throws(PersistenceError) -> DiscoveryOrder {
+        try await dependencies.workflow.loadWorkflowState()?.discoveryOrder ?? .mostRecent
+    }
+
+    /// Changes presentation order without clearing completed reviews or skipped groups.
+    public func changeOrder(_ order: DiscoveryOrder) async throws(PersistenceError) {
+        await stopRunning()
+        do {
+            let state = try await dependencies.discovery.changeDiscoveryOrder(order)
+            publish(state.discoveryRevision, state.gate.isOpen ? .searching : .waitingForInitialPass)
+            requestRefill()
+        } catch {
+            requestRefill()
+            throw error
+        }
+    }
+
     /// Stops any running refill at its last checkpoint, for example before a reset.
     public func stop() async {
         await stopRunning()
@@ -199,6 +216,13 @@ public actor DiscoveryExecutor {
                     continue
                 }
                 expansion = started
+            }
+            if progress.isSeedCursorExhausted {
+                // New arrivals reopened discovery. Do not cycle deferred cards using the
+                // previous exhaustion flag while this component is being expanded.
+                try await dependencies.progress.saveDiscoveryProgress(
+                    DiscoveryProgress(revision: revision, seedCursor: expansion.seed, expansion: expansion.snapshot)
+                )
             }
             publish(revision, .searching)
             try await expand(&expansion, revision: revision, state: state, store: store)

@@ -29,10 +29,11 @@ Views render state and send actions. All work goes through use cases bound in `F
 - **Controls:** Pause, Resume and Retry come from the person; Rescan and a date change restart the pass.
 
 **Discovery** runs only in the foreground and keeps 2–3 ready groups.
-- **Expansion:** it takes the newest unexamined photo, expands its connected component with paged, exact, date-filtered cosine search (A–B–C can group without A–C matching) and publishes the group in one transaction.
+- **Expansion:** it takes the next unexamined photo in the persisted Most Recent, Oldest First or stable Random order, expands its connected component with paged, exact, date-filtered cosine search (A–B–C can group without A–C matching) and publishes the group in one transaction.
 - **Refill:** it refills after every committed vectorization batch, so long passes feed review continuously.
 
-**Review** shows one group per card.
+**Review** shows one group per card. Its top-leading order menu persists the selection; changing it rebuilds fresh cards while preserving completed and skipped decisions.
+- **Loading:** request-tagged results ignore cancelled loads and retry if discovery changes during a read. “All done” requires a current empty-queue result as well as exhausted discovery and no active vectorization.
 - **Selection:** tap photos to keep them.
 - **Swipes:** left is Skip; right is the commit action (Delete All, Delete N, or Keep All).
 - **Deletion:** goes through the Photos confirmation and a journal. Photos you can no longer access are never treated as deleted.
@@ -40,6 +41,7 @@ Views render state and send actions. All work goes through use cases bound in `F
 
 **Background.** Every window ends exactly once, and discovery never runs in the background.
 - **Continued processing:** a person's action (Start, Resume, Retry, Rescan) runs on as a continued task with a Live Activity, where Cancel counts as Pause.
+- **Execution progress:** the Live Activity receives per-photo analysis progress separately from committed-batch state. Reading and analysis occupy separate progress phases, with the last unit reserved for durable completion. Attaching a continuation does not queue another scan.
 - **Grace and scheduled windows:** leaving the app during automatic work gives a short grace window; iOS-scheduled processing continues the pass later.
 - **Vision:** in the background it uses the Neural Engine or the CPU, never the GPU.
 - **Notification:** one "ready to review" notification follows a background pass that did work.
@@ -50,7 +52,7 @@ Views render state and send actions. All work goes through use cases bound in `F
 
 | Store | Contents |
 | --- | --- |
-| SwiftData (`SchemaV1`) | Assets with content revision, vector state and point ID; passes; groups and membership; review order; discovery progress; journals; statistics events; workflow state (scope, threshold, gate, revisions, pause, preferences). |
+| SwiftData (`SchemaV2`, lightweight migration from V1) | Assets with content revision, vector state and point ID; passes; groups and membership; review order; discovery progress; journals; statistics events; workflow state (scope, threshold, gate, revisions, pause, preferences). |
 | Qdrant Edge | One shard per index generation: point = vector + `{asset, created}` payload. |
 | Photos | The source of truth for photos; only deletions the person confirmed are applied. |
 

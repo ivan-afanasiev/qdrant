@@ -29,6 +29,28 @@ public struct ReviewView: View {
                 emptyState
             }
         }
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Menu {
+                    Picker(selection: Binding(
+                        get: { store.state.order },
+                        set: { store.send(.orderSelected($0)) }
+                    )) {
+                        Text(L10n.orderMostRecent).tag(DiscoveryOrder.mostRecent)
+                        Text(L10n.orderOldestFirst).tag(DiscoveryOrder.oldestFirst)
+                        Text(L10n.orderRandom).tag(DiscoveryOrder.random)
+                    } label: {
+                        Text(L10n.reviewOrder)
+                    }
+                } label: {
+                    Label { Text(L10n.reviewOrder) } icon: {
+                        Image(systemName: "arrow.up.arrow.down")
+                    }
+                }
+                .disabled(!store.state.isOrderLoaded || store.state.isChangingOrder || store.state.pending != nil)
+                .accessibilityValue(Text(orderLabel))
+            }
+        }
         .task { store.send(.onAppear) }
         .onDisappear { store.send(.onDisappear) }
         .task(id: store.state.card?.snapshot) {
@@ -48,7 +70,7 @@ public struct ReviewView: View {
     private func cardContent(_ card: ReviewFeature.Card) -> some View {
         ReviewCardStack(
             snapshot: card.snapshot,
-            isBusy: store.state.pending != nil,
+            isBusy: store.state.pending != nil || store.state.isChangingOrder,
             leading: SwipeAction(
                 title: Text(L10n.skip), icon: QIcons.skip, tint: QColors.accent, fliesOff: true,
                 perform: { store.send(.skipTapped) }
@@ -64,9 +86,9 @@ public struct ReviewView: View {
                 onPreview: { preview = PreviewTarget(id: $0, members: card.snapshot.members) }
             )
         }
-        .disabled(store.state.pending != nil)
+        .disabled(store.state.pending != nil || store.state.isChangingOrder)
         .safeAreaBar(edge: .bottom) {
-            ReviewControls(card: card, isBusy: store.state.pending != nil) { action in
+            ReviewControls(card: card, isBusy: store.state.pending != nil || store.state.isChangingOrder) { action in
                 store.send(action)
             }
             .padding(.horizontal)
@@ -101,7 +123,7 @@ public struct ReviewView: View {
         VStack(spacing: QSpacing.lg) {
             Spacer()
             switch store.state.discovery?.status {
-            case .exhausted where !isLibraryWorking:
+            case .exhausted where !isLibraryWorking && store.state.isReviewExhausted:
                 QStatusIcon(QIcons.successFill, size: QSize.iconXLarge, color: QColors.success)
                 Text(L10n.allDone)
                     .font(QTypography.titleMedium)
@@ -133,8 +155,17 @@ public struct ReviewView: View {
         )
     }
 
+    private var orderLabel: LocalizedStringResource {
+        switch store.state.order {
+        case .mostRecent: L10n.orderMostRecent
+        case .oldestFirst: L10n.orderOldestFirst
+        case .random: L10n.orderRandom
+        }
+    }
+
     private var noticeTitle: Text {
         switch store.state.notice {
+        case .orderFailed: Text(L10n.orderFailed)
         case .emptySelection: Text(L10n.noticeEmptySelection)
         case .conflictRefreshed: Text(L10n.noticeConflict)
         case .deletionDeclined: Text(L10n.noticeDeclined)

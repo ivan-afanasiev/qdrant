@@ -2,6 +2,12 @@
 import SwiftUI
 
 public enum L10n {
+    public static let reviewOrder: LocalizedStringResource = LocalizedStringResource("review.order", bundle: .atURL(Bundle.module.bundleURL))
+    public static let orderMostRecent: LocalizedStringResource = LocalizedStringResource("review.order.mostRecent", bundle: .atURL(Bundle.module.bundleURL))
+    public static let orderOldestFirst: LocalizedStringResource = LocalizedStringResource("review.order.oldestFirst", bundle: .atURL(Bundle.module.bundleURL))
+    public static let orderRandom: LocalizedStringResource = LocalizedStringResource("review.order.random", bundle: .atURL(Bundle.module.bundleURL))
+    public static let orderFailed: LocalizedStringResource = LocalizedStringResource("review.order.failed", bundle: .atURL(Bundle.module.bundleURL))
+
     // MARK: - App
 
     public static let appTitle: LocalizedStringResource = LocalizedStringResource("app.title", bundle: .atURL(Bundle.module.bundleURL))

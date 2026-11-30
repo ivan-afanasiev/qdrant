@@ -89,12 +89,14 @@ import SweepUseCases
         let running = Task { await device.coordinator.run(window) }
         await embedder.gate.waitForWaiters(1)
         await window.waitForProgress()
-        #expect(window.reportedProgress.allSatisfy { $0.total == 5 })
+        #expect(window.reportedProgress.allSatisfy { $0.total == 11 })
 
         await embedder.gate.open()
         await running.value
         #expect(window.finishCalls == [true])
         #expect(try await device.vectorCount() == 5)
+        // Attaching the Live Activity must not queue another enumeration of the library.
+        #expect(await device.library.fetchCount == 1)
     }
 
     @Test func liveActivityCancelIsManualPauseUntilNextOpening() async throws {
@@ -349,5 +351,18 @@ import SweepUseCases
         await runningSecond.value
         #expect(second.finishCalls == [true])
         #expect(try await device.vectorCount() == 5)
+    }
+}
+
+@Suite struct DelayedContinuationTests {
+    @Test func windowDeliveredAfterCompletionDoesNotRestartTheScan() async throws {
+        let device = try Device(photoCount: 3)
+        await device.coordinator.userRequestedVectorization(.userResume)
+        await device.vectorization.waitUntilIdle()
+        let before = await device.library.fetchCount
+        let window = FakeExecutionWindow(kind: .continued)
+        await device.coordinator.run(window)
+        #expect(window.finishCalls == [true])
+        #expect(await device.library.fetchCount == before)
     }
 }

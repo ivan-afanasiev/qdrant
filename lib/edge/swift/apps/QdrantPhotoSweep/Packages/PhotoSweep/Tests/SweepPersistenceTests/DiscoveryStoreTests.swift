@@ -133,3 +133,44 @@ private let revision1 = DiscoveryRevision(1)
         #expect(stats.deletionsWithUnknownSize == 1)
     }
 }
+
+@Suite struct PersistentDiscoveryOrderTests {
+    @Test func oldestFirstAndRandomSurviveReopeningWithoutRepeatedSeeds() async throws {
+        let file = try TemporaryStore()
+        let store = try file.open()
+        try await store.saveWorkflowState(try workflow())
+        try await vectorized(store, [dated("old", day: 1), dated("new", day: 9), dated("mid", day: 5)])
+        let oldest = try await store.changeDiscoveryOrder(.oldestFirst)
+        #expect(try await file.open().loadWorkflowState()?.discoveryOrder == .oldestFirst)
+        #expect(try await file.open().nextSeed(revision: oldest.discoveryRevision, scope: scope, generation: generation)?.id == AssetID("old"))
+        let random = try await store.changeDiscoveryOrder(.random)
+        var seen: Set<AssetID> = []
+        for _ in 0..<3 {
+            let reopened = try file.open()
+            #expect(try await reopened.loadWorkflowState()?.discoveryOrder == .random)
+            let first = try #require(try await reopened.nextSeed(revision: random.discoveryRevision, scope: scope, generation: generation))
+            #expect(try await file.open().nextSeed(revision: random.discoveryRevision, scope: scope, generation: generation)?.id == first.id)
+            #expect(seen.insert(first.id).inserted)
+            try await reopened.completeComponent(members: [first.id], outcome: .discarded, progress: DiscoveryProgress(revision: random.discoveryRevision))
+        }
+        #expect(try await file.open().nextSeed(revision: random.discoveryRevision, scope: scope, generation: generation) == nil)
+        #expect(random.afterReset().discoveryOrder == .random)
+    }
+
+    @Test func sortingPreservesCompletedAndSkippedDecisionsButRetiresFreshBuffer() async throws {
+        let store = try TemporaryStore().open()
+        try await store.saveWorkflowState(try workflow())
+        for value: UInt64 in 1...3 {
+            try await store.publishGroup(snapshot(value, members: ["\(value)a", "\(value)b"]), derivedFrom: [], progress: DiscoveryProgress(revision: revision1))
+        }
+        try await store.completeGroup(groupID(1), operation: operation(1))
+        try await store.deferGroup(groupID(2))
+        let changed = try await store.changeDiscoveryOrder(.oldestFirst)
+        #expect(changed.discoveryRevision == revision1.next())
+        #expect(try await store.group(groupID(3)) == nil)
+        #expect(try await store.isSuppressed([AssetID("1a")], revision: changed.discoveryRevision))
+        #expect(try await store.reviewQueue(for: changed.discoveryRevision) == ReviewQueue(deferred: [groupID(2)]))
+        #expect(try await store.statistics().reviewedGroups == 1)
+        #expect(try await store.changeDiscoveryOrder(.oldestFirst).discoveryRevision == changed.discoveryRevision)
+    }
+}

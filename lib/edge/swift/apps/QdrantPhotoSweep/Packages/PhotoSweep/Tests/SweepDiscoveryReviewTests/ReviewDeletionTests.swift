@@ -255,3 +255,40 @@ private func ids(_ names: String...) -> Set<AssetID> {
         #expect(Set(try #require(store.state.card).snapshot.members) == ids("c", "d"))
     }
 }
+
+/// Publishes the last fresh group exactly when the loader reads exhaustion.
+private struct PublishingProgress: DiscoveryProgressRepository {
+    let store: SwiftDataMetadataStore
+    let group: ReviewGroupSnapshot
+
+    func discoveryProgress(for revision: DiscoveryRevision) async throws(PersistenceError) -> DiscoveryProgress? {
+        let progress = DiscoveryProgress(revision: revision, isSeedCursorExhausted: true)
+        try await store.publishGroup(group, derivedFrom: [], progress: progress)
+        return progress
+    }
+
+    func saveDiscoveryProgress(_ progress: DiscoveryProgress) async throws(PersistenceError) {
+        try await store.saveDiscoveryProgress(progress)
+    }
+}
+
+@Suite struct ReviewQueueReadRaceTests {
+    @Test func finalFreshGroupPrecedesSkippedGroupWhenDiscoveryFinishesDuringLoad() async throws {
+        let world = try await World([
+            SeededPhoto(id: "a", day: 2, degrees: 0), SeededPhoto(id: "b", day: 1, degrees: 2)
+        ])
+        let discovery = try world.discovery()
+        await world.refill(discovery)
+        let skipped = try #require(try await world.loadNext.execute())
+        try await world.store.deferGroup(skipped.id)
+        let fresh = ReviewGroupSnapshot(
+            id: GroupID(world.ids.makeUUID()), revision: MembershipRevision(1),
+            discoveryRevision: DiscoveryRevision(1), members: [AssetID("new-a"), AssetID("new-b")]
+        )
+        let loader = LoadNextReviewGroup(
+            review: world.store, progress: PublishingProgress(store: world.store, group: fresh),
+            workflow: world.store, journal: world.store
+        )
+        #expect(try await loader.execute()?.id == fresh.id)
+    }
+}

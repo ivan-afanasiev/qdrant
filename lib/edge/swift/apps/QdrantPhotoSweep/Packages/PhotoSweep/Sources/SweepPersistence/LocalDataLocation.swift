@@ -31,7 +31,7 @@ public enum MetadataStoreFactory {
     public static func makeContainer(storeURL url: URL) throws(PersistenceError) -> ModelContainer {
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let schema = Schema(versionedSchema: PhotoSweepSchemaV1.self)
+            let schema = Schema(versionedSchema: PhotoSweepSchemaV2.self)
             let configuration = ModelConfiguration(schema: schema, url: url)
             return try ModelContainer(for: schema, migrationPlan: PhotoSweepMigrationPlan.self, configurations: configuration)
         } catch {
@@ -42,7 +42,7 @@ public enum MetadataStoreFactory {
     /// In-memory store for tests and previews.
     public static func makeInMemoryContainer() throws(PersistenceError) -> ModelContainer {
         do {
-            let schema = Schema(versionedSchema: PhotoSweepSchemaV1.self)
+            let schema = Schema(versionedSchema: PhotoSweepSchemaV2.self)
             let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
             return try ModelContainer(for: schema, migrationPlan: PhotoSweepMigrationPlan.self, configurations: configuration)
         } catch {

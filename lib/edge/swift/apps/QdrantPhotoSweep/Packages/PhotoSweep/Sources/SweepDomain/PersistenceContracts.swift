@@ -120,7 +120,10 @@ public enum ComponentOutcome: Equatable, Sendable {
 
 /// Storage for lazy discovery.
 public protocol DiscoveryRepository: Sendable {
-    /// The newest photo (by creation date) vectorized in `generation`, inside `scope`,
+    /// Atomically saves the order and starts a new revision while preserving completed
+    /// and deferred decisions. Fresh groups/frontier are retired for reseeding.
+    func changeDiscoveryOrder(_ order: DiscoveryOrder) async throws(PersistenceError) -> WorkflowState
+    /// The next photo in the persisted order vectorized in `generation`, inside `scope`,
     /// that has not been examined in `revision`. Nil when every eligible photo was examined.
     func nextSeed(revision: DiscoveryRevision, scope: DateRange, generation: IndexGeneration) async throws(PersistenceError) -> AssetRecord?
     /// Pending (fresh or deferred) groups of the revision containing any of the assets.

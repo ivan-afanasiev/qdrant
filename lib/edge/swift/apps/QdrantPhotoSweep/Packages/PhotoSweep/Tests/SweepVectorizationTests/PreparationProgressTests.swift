@@ -78,3 +78,30 @@ private actor StatusLog {
         #expect(try await harness.vectors().count() == 3)
     }
 }
+
+@Suite struct ExecutionProgressTests {
+    @Test func systemSeesPerPhotoProgressBeforeBatchIsCommitted() async throws {
+        let harness = try Harness(photos: [photo("a"), photo("b"), photo("c")])
+        let embedder = GatedEmbedder(blockOnCall: 2)
+        let (executor, _) = try harness.launch(embedder: embedder, configuration: .init(batchSize: 16))
+        await executor.handle(.userResume)
+        await embedder.gate.waitForWaiters(1)
+        // The first embedding is done, but the batch has not committed any vectors.
+        #expect(executor.status == .running(.init(total: 3, vectorized: 0, deferred: 0)))
+        #expect(try await harness.vectors().count() == 0)
+        var updates = executor.executionUpdates().makeAsyncIterator()
+        #expect(await updates.next() == .running(.init(total: 3, vectorized: 1, deferred: 0)))
+        await embedder.gate.open()
+        await executor.waitUntilIdle()
+        #expect(try await harness.vectors().count() == 3)
+    }
+
+    @Test func enumerationDoesNotReportCompletionOrRegressAtAnalysisStart() throws {
+        let reading = try #require(ExecutionProgressPolicy.progress(for: .preparing(done: 5, total: 5)))
+        let analyzing = try #require(ExecutionProgressPolicy.progress(for: .running(.init(total: 5, vectorized: 0, deferred: 0))))
+        let committing = try #require(ExecutionProgressPolicy.progress(for: .running(.init(total: 5, vectorized: 4, deferred: 1))))
+        #expect(reading.vectorized < reading.total)
+        #expect(analyzing == reading)
+        #expect(committing.vectorized + committing.deferred < committing.total)
+    }
+}

@@ -40,7 +40,8 @@ extension SwiftDataMetadataStore: WorkflowStateRepository {
             indexCompatibility: Self.indexCompatibility(of: entity),
             notifiedPassID: entity.notifiedPassID.map(VectorizationPassID.init),
             datePreset: DateScopePreset(rawValue: entity.datePreset) ?? .default,
-            isOnboardingCompleted: entity.isOnboardingCompleted
+            isOnboardingCompleted: entity.isOnboardingCompleted,
+            discoveryOrder: DiscoveryOrder(rawValue: entity.discoveryOrder) ?? .mostRecent
         )
     }
 
@@ -81,6 +82,7 @@ extension SwiftDataMetadataStore: WorkflowStateRepository {
         entity.indexPreprocessing = state.indexCompatibility?.preprocessing
         entity.indexDimensions = state.indexCompatibility?.dimensions
         entity.notifiedPassID = state.notifiedPassID?.rawValue
+        entity.discoveryOrder = state.discoveryOrder.rawValue
         entity.datePreset = state.datePreset.rawValue
         entity.isOnboardingCompleted = state.isOnboardingCompleted
         switch state.gate.state {
